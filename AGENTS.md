@@ -29,7 +29,7 @@ make clean          # remove build artifacts
 All tests are integration tests that require a **real Redis instance** on `localhost:6379`. There is no mocking of Redis or external services. Tests use Redis database `0` for online state, database `1` for notification history, and database `3` for alarm settings.
 
 **Setup:**
-- Copy `.env_template` to `.env` (`REDIS_URI`, `NOTIFICATIONS_REDIS_URI`, and `ALARMS_REDIS_URI` select DB 0, 1, and 3)
+- Copy `.env_template` to `.env` (`ONLINE_REDIS_URI`, `NOTIFICATIONS_REDIS_URI`, and `ALARMS_REDIS_URI` select DB 0, 1, and 3)
 - Start Redis with ACL authentication:
   ```bash
   docker run --name redis -p 6379:6379 -d redis redis-server \
@@ -49,17 +49,19 @@ Test utilities are in `src/tests_integration/db_utils.rs` — helpers for cleanu
 
 **Single-crate Rust service** with these modules under `src/`:
 
-- **routes/api.rs**, **routes/online.rs**, **routes/notification.rs**, and **routes/keepalive.rs** — All 7 REST endpoints:
+- **routes/api.rs**, **routes/online.rs**, **routes/notification.rs**, and **routes/keepalive.rs** — REST endpoints:
   - `GET /keepalive` — health check
+  - `POST /online/bulk` — read up to 100 device/feature pairs in one Redis pipeline; missing or corrupt records are reported per item
   - `GET /online/{device_uuid}/features/{feature_uuid}` — returns `createdAt`, `modifiedAt`, `currentTime` (intentionally omits `apiToken` from response)
   - `DELETE /online/{device_uuid}/features/{feature_uuid}` — delete online record; returns `200 {}` even if not found
   - `POST /fcmtoken` — set FCM token for devices matching an apiToken (requires `Content-Type: application/json`)
+  - `DELETE /alarms/{device_uuid}/features/{feature_uuid}` — delete pending events, pending-index entries, and silence preferences in DB 3; returns `200 {}` when absent, generic `500` on Redis errors; history remains unchanged
   - `PUT /alarms/{device_uuid}/features/{feature_uuid}/notifications` — store the per-feature `notificationSilenced` flag used by `alarm-notifier`
   - `PUT /api-token` — internal endpoint used by `api-server` after profile token regeneration; updates the supplied device/feature Redis hashes, moves `fcm_by_api_token` from stale token fields to the new token, and migrates notification history indexes/hashes
   - `GET /notifications/{apiToken}` — list profile notification history from the notifications Redis store, newest first
 - **db/online.rs** — Online Redis operations (HGETALL, HSET, HGET, DEL, EXISTS, SCAN). Key format: `online_{device_uuid}_feature_{feature_uuid}`
 - **db/notification.rs** — Notification Redis operations. Index key format: `notifications:by_api_token:{apiToken}`; notification hash key format: `notification:{id}`
-- **db/alarm.rs** — Redis DB 3 alarm settings and pending-alarm token migration. Settings key format: `alarm-settings:{device_uuid}:{feature_uuid}`.
+- **db/alarm.rs** — Redis DB 3 alarm settings, per-feature deletion, and pending-alarm token migration. Settings key format: `alarm-settings:{device_uuid}:{feature_uuid}`.
 - **models/** — `Online`, `ProfileNotification`, `InitFCMTTokenInput`, `UpdateApiTokenInput`, `UpdateApiTokenDeviceFeature`, and `UpdateFeatureNotificationInput`
 - **errors/** — `ApiError`/`ApiResponse` responders, `DbError` (thiserror) enums
 - **catchers/** — HTTP error catchers (400, 404, 500, 503)
@@ -70,13 +72,21 @@ Test utilities are in `src/tests_integration/db_utils.rs` — helpers for cleanu
 
 ## Key Patterns & Conventions
 
+### Profile device limit and online bulk requests
+
+Admission enforces a maximum of 100 devices per profile, including under concurrent
+registration. api-server's `GET /api/online` sends the profile's enabled online
+features in one `POST /online/bulk` request; the 100-device profile cap keeps that
+request within `MAX_BULK_DEVICE_FEATURES = 100`. Coordinate changes to these limits
+across admission, api-server, and alarm-api, including tests and agent guidance.
+
 ### Models
 - Struct fields use `snake_case` (Rust convention). JSON serialisation uses `camelCase` via `#[serde(rename_all = "camelCase")]` on each struct — do not use `#[allow(non_snake_case)]` with camelCase field names.
 - **`Online`, `InitFCMTTokenInput`, and `UpdateApiTokenInput` have manual `Debug` impls that print `<redacted>` for sensitive fields (`apiToken`, `fcmToken`, `oldApiToken`, `newApiToken`)** to prevent credential leakage in logs. Always add custom `Debug` impls to any new types that hold credentials.
 
 ### Route handlers
 - **Path parameters for device/feature UUIDs are typed as `uuid::Uuid`** — Rocket automatically rejects non-UUID segments before the handler runs, preventing invalid data from reaching Redis.
-- Handlers take `mut db: Connection<RedisPool>` and call Redis commands directly via auto-deref (no `db.clone()`). When passing the connection to a `db/` function, use `&mut db`.
+- Handlers take `mut db: Connection<OnlineRedisPool>` and call Redis commands directly via auto-deref (no `db.clone()`). When passing the connection to a `db/` function, use `&mut db`.
 - `POST /fcmtoken` validates `apiToken` by parsing it as `uuid::Uuid` (not just checking length); `fcmToken` is checked against `MAX_FCM_TOKEN_LEN = 512`.
 - `POST /fcmtoken` declares `format = "json"` so Rocket enforces `Content-Type: application/json` at the framework level.
 - `PUT /alarms/{device_uuid}/features/{feature_uuid}/notifications` declares `format = "json"` and accepts `UpdateFeatureNotificationInput { notification_silenced: bool }`; the DB layer stores `"true"` or `"false"` in a DB 3 alarm-settings hash.
@@ -84,7 +94,7 @@ Test utilities are in `src/tests_integration/db_utils.rs` — helpers for cleanu
 - `GET /notifications/{apiToken}` validates `apiToken` as a UUID, reads from `NotificationsRedisPool`, and returns `{"notifications": [...]}` in newest-first order.
 
 ### DB layer
-- `find_all` is defined in `db/online.rs` but is **not called by any route handler** — routes call Redis directly via the `Connection<RedisPool>` auto-deref. `find_all` and `update_fcm_token_by_api_token` take `&mut MultiplexedConnection` directly — no internal clone. This is more efficient than cloning for every request.
+- `find_all` is defined in `db/online.rs` but is **not called by any route handler** — routes call Redis directly via the `Connection<OnlineRedisPool>` auto-deref. `find_all` and `update_fcm_token_by_api_token` take `&mut MultiplexedConnection` directly — no internal clone. This is more efficient than cloning for every request.
 - **`update_fcm_token_by_api_token` uses `subtle::ConstantTimeEq` for `apiToken` comparison** to prevent timing side-channel attacks when comparing sensitive tokens.
 - `update_online_api_token` also uses `subtle::ConstantTimeEq` when comparing stored `apiToken` values.
 - `update_notification_api_token` migrates notification history on profile token regeneration: it reads the old sorted-set index, updates referenced notification hashes (`apiToken` and `apiTokens` fields where present), merges old and new sorted sets with `ZUNIONSTORE ... AGGREGATE MAX`, and deletes the old index.
@@ -109,7 +119,7 @@ Test utilities are in `src/tests_integration/db_utils.rs` — helpers for cleanu
 
 ## Configuration
 
-- **Rocket.toml** — Framework config (port, address). Debug profile listens on port 8089; release profile listens on `0.0.0.0:80`. The `databases.redis_pool.url` and `databases.notifications_redis_pool.url` entries are overridden at runtime by URLs built from env vars (see `.env_template` below). **Do NOT commit hardcoded secret keys to `Rocket.toml`** — use the `ROCKET_SECRET_KEY` env var instead. For production TLS, set Redis URIs with the `rediss://host:6380` scheme.
+- **Rocket.toml** — Framework config (port, address). Debug profile listens on port 8089; release profile listens on `0.0.0.0:80`. The `databases.online_redis_pool.url` and `databases.notifications_redis_pool.url` entries are overridden at runtime by URLs built from env vars (see `.env_template` below). **Do NOT commit hardcoded secret keys to `Rocket.toml`** — use the `ROCKET_SECRET_KEY` env var instead. For production TLS, set Redis URIs with the `rediss://host:6380` scheme.
 
 - **`ROCKET_SECRET_KEY`** environment variable
   - Required for the release profile (Rocket 0.5 automatically reads this)
@@ -119,15 +129,15 @@ Test utilities are in `src/tests_integration/db_utils.rs` — helpers for cleanu
 
 - **rustfmt.toml** — Max width 120, 4-space indent, hard tabs disabled
 
-- **.env_template** — Copy to `.env` on first setup; do not commit `.env` itself. Contains five variables:
+- **.env_template** — Copy to `.env` on first setup; do not commit `.env` itself. Contains seven variables:
   - `LOG_LEVEL=debug`
-  - `REDIS_URI=redis://localhost:6379/0`
+  - `ONLINE_REDIS_URI=redis://localhost:6379/0`
   - `NOTIFICATIONS_REDIS_URI=redis://localhost:6379/1`
   - `ALARMS_REDIS_URI=redis://localhost:6379/3`
   - `REDIS_USERNAME=redisuser`
   - `REDIS_PASSWORD=Password1!`
 
-  At startup, `main.rs` reads these via the `Env` struct (`config/mod.rs`), builds authenticated Redis URLs (`redis://username:password@host:port`) for both Redis pools, and injects them into Rocket's figment via `figment.merge(("databases.redis_pool.url", redis_url))` and `figment.merge(("databases.notifications_redis_pool.url", notifications_redis_url))` — overriding URLs in `Rocket.toml`. If `REDIS_PASSWORD` is empty, no credentials are injected and each URI is used as-is.
+  At startup, `main.rs` reads these via the `Env` struct (`config/mod.rs`), builds authenticated Redis URLs (`redis://username:password@host:port`) for all three Redis pools, and injects them into Rocket's figment via the `databases.online_redis_pool.url`, `databases.notifications_redis_pool.url`, and `databases.alarms_redis_pool.url` settings — overriding URLs in `Rocket.toml`. If `REDIS_PASSWORD` is empty, no credentials are injected and each URI is used as-is.
 
 ## Security Considerations
 

@@ -2,7 +2,7 @@ use std::env;
 use std::sync::OnceLock;
 
 use futures::StreamExt;
-use rocket_db_pools::deadpool_redis::redis::{AsyncCommands, aio::MultiplexedConnection};
+use rocket_db_pools::deadpool_redis::redis::{self, AsyncCommands, aio::MultiplexedConnection};
 use subtle::ConstantTimeEq;
 use tracing::error;
 
@@ -62,6 +62,62 @@ pub async fn update_pending_alarm_api_token(
                 error!(target: "app", "update_pending_alarm_api_token - Failed to update {}: {}", key, e);
                 DbError::DbScanError
             })?;
+        }
+    }
+    Ok(())
+}
+
+/// Delete pending events/index entries and notification preferences for one feature.
+pub async fn delete_alarm_state(
+    db: &mut MultiplexedConnection,
+    device_uuid: &str,
+    feature_uuid: &str,
+) -> redis::RedisResult<()> {
+    let testing = is_testing();
+    let prefix = if testing { "test-alarm" } else { "alarm" };
+    let pending_key = if testing { "test-alarms:pending" } else { "alarms:pending" };
+    let settings_prefix = if testing { "test-alarm-settings" } else { "alarm-settings" };
+    let pattern = format!("{prefix}:{device_uuid}:feature:{feature_uuid}:type:*");
+    let settings_key = format!("{settings_prefix}:{device_uuid}:{feature_uuid}");
+
+    let mut cursor = 0_u64;
+    loop {
+        let (next_cursor, entries): (u64, Vec<(String, f64)>) = redis::cmd("ZSCAN")
+            .arg(pending_key)
+            .arg(cursor)
+            .arg("MATCH")
+            .arg(&pattern)
+            .arg("COUNT")
+            .arg(100)
+            .query_async(db)
+            .await?;
+
+        if !entries.is_empty() {
+            let ids: Vec<String> = entries.into_iter().map(|(id, _)| id).collect();
+            redis::pipe()
+                .atomic()
+                .cmd("ZREM")
+                .arg(pending_key)
+                .arg(&ids)
+                .ignore()
+                .cmd("DEL")
+                .arg(&ids)
+                .ignore()
+                .query_async::<_, ()>(db)
+                .await?;
+        }
+        cursor = next_cursor;
+        if cursor == 0 {
+            break;
+        }
+    }
+
+    // Match online deletion: already absent is success; an existing key must be removed.
+    let exists: bool = db.exists(&settings_key).await?;
+    if exists {
+        let removed: u64 = db.del(&settings_key).await?;
+        if removed != 1 {
+            return Err(redis::RedisError::from((redis::ErrorKind::ResponseError, "Cannot delete alarm settings")));
         }
     }
     Ok(())

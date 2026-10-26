@@ -1,5 +1,6 @@
 use super::rocket;
 
+mod alarms;
 mod errors_catchers;
 mod fcmtoken;
 mod keepalive;

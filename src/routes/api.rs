@@ -4,7 +4,7 @@ use rocket_db_pools::Connection;
 use tracing::{error, info};
 use uuid::Uuid;
 
-use crate::db::alarm::{update_notification_silenced, update_pending_alarm_api_token};
+use crate::db::alarm::{delete_alarm_state, update_notification_silenced, update_pending_alarm_api_token};
 use crate::db::notification::update_notification_api_token;
 use crate::db::online::{update_fcm_token_by_api_token, update_online_api_token};
 use crate::db::{AlarmsRedisPool, NotificationsRedisPool, OnlineRedisPool};
@@ -105,5 +105,20 @@ pub async fn put_api_token(
         return error_response(Status::InternalServerError, "Database error");
     }
 
+    ApiResponse { json: json!({}), code: Status::Ok.code }
+}
+
+/// Delete per-feature alarm state before the device is removed upstream.
+#[rocket::delete("/alarms/<device_uuid>/features/<feature_uuid>")]
+pub async fn delete_feature_alarms(
+    mut db: Connection<AlarmsRedisPool>,
+    device_uuid: Uuid,
+    feature_uuid: Uuid,
+) -> ApiResponse {
+    info!(target: "app", "REST - DELETE - delete_feature_alarms called");
+    if let Err(e) = delete_alarm_state(&mut db, &device_uuid.to_string(), &feature_uuid.to_string()).await {
+        error!(target: "app", "REST - DELETE - delete_feature_alarms - Redis delete failed: {}", e);
+        return error_response(Status::InternalServerError, "Database error");
+    }
     ApiResponse { json: json!({}), code: Status::Ok.code }
 }
