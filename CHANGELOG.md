@@ -22,6 +22,7 @@
 
 ### Bug fixes
 
+- Add device-specific notification preference reads from Redis DB 3 with device isolation and explicit Redis error handling; retain existing per-feature writes and deletion cleanup.
 - Migrated notification history during `PUT /api-token` by merging the old
   `notifications:by_api_token:<oldToken>` index into the new token index, updating referenced
   notification hashes, and deleting the old index.

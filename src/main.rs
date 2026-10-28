@@ -57,6 +57,7 @@ fn rocket() -> Rocket<Build> {
                 routes::api::post_init_fcmtoken,
                 routes::api::put_api_token,
                 routes::api::put_feature_notification,
+                routes::api::get_device_notification_preferences,
                 routes::api::delete_feature_alarms,
                 routes::keepalive::keep_alive,
                 routes::notification::get_profile_notifications

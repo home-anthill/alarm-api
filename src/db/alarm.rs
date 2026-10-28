@@ -10,6 +10,30 @@ use crate::errors::db_error::DbError;
 
 static IS_TESTING: OnceLock<bool> = OnceLock::new();
 
+pub async fn get_notification_preferences(
+    db: &mut MultiplexedConnection,
+    device_uuid: &str,
+) -> Result<Vec<(String, bool)>, DbError> {
+    let prefix = if is_testing() { "test-alarm-settings" } else { "alarm-settings" };
+    let key_prefix = format!("{prefix}:{device_uuid}:");
+    let keys: Vec<String> =
+        db.scan_match(format!("{key_prefix}*")).await.map_err(|_| DbError::DbScanError)?.collect().await;
+    let mut preferences = Vec::with_capacity(keys.len());
+    for key in keys {
+        let value: Option<String> = db.hget(&key, "notificationSilenced").await.map_err(|_| DbError::DbScanError)?;
+        let Some(value) = value else { continue };
+        let silenced = match value.as_str() {
+            "true" => true,
+            "false" => false,
+            _ => return Err(DbError::DbScanError),
+        };
+        let feature_uuid = key.strip_prefix(&key_prefix).ok_or(DbError::DbScanError)?;
+        uuid::Uuid::parse_str(feature_uuid).map_err(|_| DbError::DbScanError)?;
+        preferences.push((feature_uuid.to_string(), silenced));
+    }
+    Ok(preferences)
+}
+
 fn is_testing() -> bool {
     *IS_TESTING.get_or_init(|| env::var("ENV").ok().as_deref() == Some("testing"))
 }

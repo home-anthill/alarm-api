@@ -4,7 +4,9 @@ use rocket_db_pools::Connection;
 use tracing::{error, info};
 use uuid::Uuid;
 
-use crate::db::alarm::{delete_alarm_state, update_notification_silenced, update_pending_alarm_api_token};
+use crate::db::alarm::{
+    delete_alarm_state, get_notification_preferences, update_notification_silenced, update_pending_alarm_api_token,
+};
 use crate::db::notification::update_notification_api_token;
 use crate::db::online::{update_fcm_token_by_api_token, update_online_api_token};
 use crate::db::{AlarmsRedisPool, NotificationsRedisPool, OnlineRedisPool};
@@ -12,6 +14,24 @@ use crate::errors::api_error::ApiResponse;
 use crate::models::inputs::{InitFCMTTokenInput, UpdateApiTokenInput, UpdateFeatureNotificationInput};
 
 const MAX_FCM_TOKEN_LEN: usize = 512;
+
+#[rocket::get("/alarms/<device_uuid>/notification-preferences")]
+pub async fn get_device_notification_preferences(
+    mut alarms_db: Connection<AlarmsRedisPool>,
+    device_uuid: Uuid,
+) -> ApiResponse {
+    match get_notification_preferences(&mut alarms_db, &device_uuid.to_string()).await {
+        Ok(preferences) => ApiResponse {
+            json: json!(preferences.into_iter().map(|(feature_uuid, silenced)|
+                json!({"featureUuid": feature_uuid, "notificationSilenced": silenced})).collect::<Vec<_>>()),
+            code: Status::Ok.code,
+        },
+        Err(err) => {
+            error!(target: "app", "Cannot read notification preferences: {}", err);
+            error_response(Status::InternalServerError, "Database error")
+        }
+    }
+}
 
 fn error_response(status: Status, message: &str) -> ApiResponse {
     ApiResponse { json: json!({ "message": message, "code": status.code }), code: status.code }
