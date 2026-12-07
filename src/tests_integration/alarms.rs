@@ -190,3 +190,28 @@ async fn delete_feature_alarms_rejects_invalid_uuid_paths() {
         assert_eq!(client.delete(url).dispatch().await.status(), Status::UnprocessableEntity);
     }
 }
+
+#[rocket::async_test]
+async fn device_notification_preferences_are_isolated_by_feature() {
+    let client = Client::tracked(rocket()).await.unwrap();
+    let device = Uuid::new_v4();
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    for (feature, silenced) in [(first, true), (second, false)] {
+        let response = client
+            .put(format!("/alarms/{device}/features/{feature}/notifications"))
+            .json(&json!({"notificationSilenced": silenced}))
+            .dispatch()
+            .await;
+        assert_eq!(response.status(), Status::Ok);
+    }
+    let response = client.get(format!("/alarms/{device}/notification-preferences")).dispatch().await;
+    assert_eq!(response.status(), Status::Ok);
+    let preferences = response.into_json::<Vec<Value>>().await.unwrap();
+    assert_eq!(preferences.len(), 2);
+    assert!(preferences.contains(&json!({"featureUuid": first.to_string(), "notificationSilenced": true})));
+    assert!(preferences.contains(&json!({"featureUuid": second.to_string(), "notificationSilenced": false})));
+    for feature in [first, second] {
+        assert_eq!(client.delete(format!("/alarms/{device}/features/{feature}")).dispatch().await.status(), Status::Ok);
+    }
+}
