@@ -3,13 +3,14 @@ use std::env;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use futures::StreamExt;
 use rocket_db_pools::deadpool_redis::redis::{AsyncCommands, aio::MultiplexedConnection};
 use subtle::ConstantTimeEq;
 use tracing::{error, info};
 
 use crate::errors::db_error::DbError;
 use crate::models::online::Online;
+
+use super::scan_keys;
 
 const FCM_BY_API_TOKEN_KEY: &str = "fcm_by_api_token";
 
@@ -24,8 +25,8 @@ pub async fn find_all(db: &mut MultiplexedConnection) -> Vec<Online> {
 
     let mut results: Vec<Online> = Vec::new();
 
-    let db_keys: Vec<String> = match db.scan_match::<&str, String>(get_all_keys_pattern()).await {
-        Ok(stream) => stream.collect().await,
+    let db_keys: Vec<String> = match scan_keys(db, get_all_keys_pattern()).await {
+        Ok(keys) => keys,
         Err(e) => {
             error!(target: "app", "find_all - Failed to scan Redis: {}", e);
             return vec![];
@@ -99,8 +100,8 @@ pub async fn update_fcm_token_by_api_token(
         return Err(DbError::DbScanError);
     }
 
-    let db_keys: Vec<String> = match db.scan_match::<&str, String>(get_all_keys_pattern()).await {
-        Ok(stream) => stream.collect().await,
+    let db_keys: Vec<String> = match scan_keys(db, get_all_keys_pattern()).await {
+        Ok(keys) => keys,
         Err(e) => {
             error!(target: "app", "update_fcm_token_by_api_token - Failed to scan Redis: {}", e);
             return Err(DbError::DbScanError);
@@ -207,8 +208,8 @@ pub async fn update_online_api_token(
         return Ok(());
     }
 
-    let db_keys: Vec<String> = match db.scan_match::<&str, String>(get_all_keys_pattern()).await {
-        Ok(stream) => stream.collect().await,
+    let db_keys: Vec<String> = match scan_keys(db, get_all_keys_pattern()).await {
+        Ok(keys) => keys,
         Err(e) => {
             error!(target: "app", "update_online_api_token - Failed to scan Redis: {}", e);
             return Err(DbError::DbScanError);

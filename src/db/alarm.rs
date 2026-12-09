@@ -1,12 +1,15 @@
 use std::env;
 use std::sync::OnceLock;
 
-use futures::StreamExt;
-use rocket_db_pools::deadpool_redis::redis::{self, AsyncCommands, aio::MultiplexedConnection};
+use rocket_db_pools::deadpool_redis::redis::{
+    self, AsyncCommands, ErrorKind, ServerErrorKind, aio::MultiplexedConnection,
+};
 use subtle::ConstantTimeEq;
 use tracing::error;
 
 use crate::errors::db_error::DbError;
+
+use super::scan_keys;
 
 static IS_TESTING: OnceLock<bool> = OnceLock::new();
 
@@ -16,8 +19,7 @@ pub async fn get_notification_preferences(
 ) -> Result<Vec<(String, bool)>, DbError> {
     let prefix = if is_testing() { "test-alarm-settings" } else { "alarm-settings" };
     let key_prefix = format!("{prefix}:{device_uuid}:");
-    let keys: Vec<String> =
-        db.scan_match(format!("{key_prefix}*")).await.map_err(|_| DbError::DbScanError)?.collect().await;
+    let keys = scan_keys(db, &format!("{key_prefix}*")).await.map_err(|_| DbError::DbScanError)?;
     let mut preferences = Vec::with_capacity(keys.len());
     for key in keys {
         let value: Option<String> = db.hget(&key, "notificationSilenced").await.map_err(|_| DbError::DbScanError)?;
@@ -63,15 +65,10 @@ pub async fn update_pending_alarm_api_token(
     }
 
     let pattern = if is_testing() { "test-alarm:*" } else { "alarm:*" };
-    let keys: Vec<String> = db
-        .scan_match::<&str, String>(pattern)
-        .await
-        .map_err(|e| {
-            error!(target: "app", "update_pending_alarm_api_token - Failed to scan alarm events: {}", e);
-            DbError::DbScanError
-        })?
-        .collect()
-        .await;
+    let keys = scan_keys(db, pattern).await.map_err(|e| {
+        error!(target: "app", "update_pending_alarm_api_token - Failed to scan alarm events: {}", e);
+        DbError::DbScanError
+    })?;
 
     for key in keys {
         let api_token: Option<String> = db.hget(&key, "apiToken").await.map_err(|e| {
@@ -127,7 +124,7 @@ pub async fn delete_alarm_state(
                 .cmd("DEL")
                 .arg(&ids)
                 .ignore()
-                .query_async::<_, ()>(db)
+                .exec_async(db)
                 .await?;
         }
         cursor = next_cursor;
@@ -141,7 +138,10 @@ pub async fn delete_alarm_state(
     if exists {
         let removed: u64 = db.del(&settings_key).await?;
         if removed != 1 {
-            return Err(redis::RedisError::from((redis::ErrorKind::ResponseError, "Cannot delete alarm settings")));
+            return Err(redis::RedisError::from((
+                ErrorKind::Server(ServerErrorKind::ResponseError),
+                "Cannot delete alarm settings",
+            )));
         }
     }
     Ok(())

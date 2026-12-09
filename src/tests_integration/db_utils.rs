@@ -1,4 +1,4 @@
-use futures::StreamExt;
+use futures::TryStreamExt;
 use pretty_assertions::assert_eq;
 use rocket_db_pools::deadpool_redis::redis::{AsyncCommands, Value, aio::MultiplexedConnection};
 use std::collections::HashMap;
@@ -8,7 +8,7 @@ const FCM_BY_API_TOKEN_KEY: &str = "fcm_by_api_token";
 pub async fn drop_all_test_keys(db: &MultiplexedConnection) {
     let mut conn = (*db).clone();
     let values = conn.scan_match::<&str, String>("test_*").await.unwrap();
-    let keys: Vec<String> = values.collect().await;
+    let keys: Vec<String> = values.try_collect().await.unwrap();
     for key in &keys {
         conn.del::<&str, u128>(key).await.unwrap();
     }
@@ -18,7 +18,7 @@ pub async fn drop_all_test_alarm_keys(db: &MultiplexedConnection) {
     let mut conn = (*db).clone();
     for pattern in ["test-alarm:*", "test-alarm-settings:*"] {
         let values = conn.scan_match::<&str, String>(pattern).await.unwrap();
-        let keys: Vec<String> = values.collect().await;
+        let keys: Vec<String> = values.try_collect().await.unwrap();
         for key in &keys {
             conn.del::<&str, u128>(key).await.unwrap();
         }
