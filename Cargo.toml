@@ -39,13 +39,13 @@ envy = "^0.4.2"
 # The "derive" feature is only required when
 # using #[derive(Serialize, Deserialize)] to make Serde work with structs
 # and enums defined in your crate.
-serde = { version = "^1.0.229", features = ["derive"] }
-serde_json = "^1.0.154"
+serde = { version = "^1.0.230", features = ["derive"] }
+serde_json = "^1.0.157"
 
 [dev-dependencies]
 # better looking rust assertions
 pretty_assertions = "^1.4.1"
 # include also serde_json with the feature 'preserve_order' to don't change the order of keys
 # 'preserve_order' is required to compare results in a predictible way in testing
-serde_json = { version = "^1.0.154", features = ["preserve_order"] }
+serde_json = { version = "^1.0.157", features = ["preserve_order"] }
 test-log = {version = "^0.2.21", features = ["trace"]}
