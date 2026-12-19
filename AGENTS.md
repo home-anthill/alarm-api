@@ -34,20 +34,14 @@ All tests are integration tests that require a **real Redis instance** on `local
 
 **Setup:**
 - Copy `.env_template` to `.env` (`ONLINE_REDIS_URI`, `NOTIFICATIONS_REDIS_URI`, and `ALARMS_REDIS_URI` select DB 0, 1, and 3)
-- Start Redis with ACL authentication:
-  ```bash
-  docker run --name redis -p 6379:6379 -d redis redis-server \
-    --save 60 1 \
-    --loglevel warning \
-    --user redisuser on '>Password1!' '~*' '+@all'
-  ```
+- Start Redis using the [local development guide](../docs/local-development.md#9-deploy-local-docker-containers).
 
 **Running tests:**
 - All tests: `make test` (single-threaded, full backtraces, console output)
 - Single test: `ENV=testing RUST_BACKTRACE=full cargo test <test_name> -- --nocapture --test-threads 1`
 - With coverage: `make test-coverage` (generates HTML report in `coverage/html/`)
 
-Test utilities are in `src/tests_integration/db_utils.rs` — helpers for cleanup and key isolation. Test keys use a `test_` prefix for isolation from development data. Note: test helper functions in `db_utils.rs` connect directly to `redis://localhost:6379` (no credentials) — this works because the CI Redis service has no ACL auth, and the default Redis user remains enabled alongside any named ACL users added locally.
+Test utilities are in `src/tests_integration/db_utils.rs` — helpers for cleanup and key isolation. Test keys use a `test_` prefix for isolation from development data. Note: test helper functions in `db_utils.rs` connect directly to `redis://localhost:6379` (no credentials) — this works because the default Redis user remains enabled without a password in local development and CI.
 
 ## Architecture
 
@@ -138,8 +132,8 @@ across admission, api-server, and alarm-api, including tests and agent guidance.
   - `ONLINE_REDIS_URI=redis://localhost:6379/0`
   - `NOTIFICATIONS_REDIS_URI=redis://localhost:6379/1`
   - `ALARMS_REDIS_URI=redis://localhost:6379/3`
-  - `REDIS_USERNAME=redisuser`
-  - `REDIS_PASSWORD=Password1!`
+  - `REDIS_USERNAME=alarm-api`
+  - `REDIS_PASSWORD=alarm-api-local`
 
   At startup, `main.rs` reads these via the `Env` struct (`config/mod.rs`), builds authenticated Redis URLs (`redis://username:password@host:port`) for all three Redis pools, and injects them into Rocket's figment via the `databases.online_redis_pool.url`, `databases.notifications_redis_pool.url`, and `databases.alarms_redis_pool.url` settings — overriding URLs in `Rocket.toml`. If `REDIS_PASSWORD` is empty, no credentials are injected and each URI is used as-is.
 

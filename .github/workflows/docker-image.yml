@@ -56,7 +56,7 @@ jobs:
         with:
           redis-version: "8.x"
           redis-conf: |
-            user redisuser on >Password1! ~* +@all
+            user alarm-api on >alarm-api-local ~* +@all
       - name: Run tests
         run: |
           cp .env_template .env
