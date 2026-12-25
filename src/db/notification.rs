@@ -121,8 +121,8 @@ pub async fn get_notifications_by_api_token(
 ) -> Result<Vec<ProfileNotification>, DbError> {
     let index_key = get_notifications_by_api_token_key(api_token);
     // get a list of notification ids sorted by sentAt in descending order
-    let ids: Vec<String> = db.zrevrange(&index_key, 0, -1).await.map_err(|e| {
-        error!(target: "app", "get_notifications_by_api_token - Failed to read index {}: {}", index_key, e);
+    let ids: Vec<String> = db.zrevrange(&index_key, 0, -1).await.map_err(|_| {
+        error!(target: "app", "get_notifications_by_api_token - Failed to read notification index");
         DbError::DbScanError
     })?;
 
