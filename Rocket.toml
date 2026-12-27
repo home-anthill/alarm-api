@@ -14,7 +14,7 @@ port = 80
 # check https://rocket.rs/v0.5/guide/configuration/#secret-key
 # generated via `openssl rand -base64 32`
 # this is only a placeholder, don't use it in production
-secret_key="fwVuHbHBMm4HKdoP3lSodsXsUYUYawqfD9emyTNnWJo="
+secret_key="A048GPRZbWwR4fBmLWRnqWQcC45OfSifYnYOk1A2LzuCPSYNjDGF6V02BZY/Dl6CbF4o2WiMBqrG1C53Jrr5tQ=="
 limits = { json = "8 KiB" }
 # Disable CLI coloring in Rocket framework to ensure plaintext logs.
 cli_colors = false
