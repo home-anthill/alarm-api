@@ -55,8 +55,11 @@ jobs:
         uses: shogo82148/actions-setup-redis@v1
         with:
           redis-version: "8.x"
-          redis-conf: |
-            user alarm-api on >alarm-api-local ~* +@all
+      - name: Configure Redis test account
+        run: |
+          redis_user=$(sed -n 's/^REDIS_USERNAME=//p' .env_template)
+          redis_password=$(sed -n 's/^REDIS_PASSWORD=//p' .env_template)
+          redis-cli -e ACL SETUSER "$redis_user" reset on ">$redis_password" '~*' '+@all'
       - name: Run tests
         run: |
           cp .env_template .env
